@@ -492,12 +492,6 @@ export default function App() {
           </div>
           <div style={{ display: 'flex', gap: '1.25rem' }}>
             <button
-              onClick={() => setIsSynopsisModalOpen(true)}
-              style={{ color: '#818cf8', fontSize: '0.82rem' }}
-            >
-              View System Synopsis
-            </button>
-            <button
               onClick={handleResetFilters}
               style={{ color: '#94a3b8', fontSize: '0.82rem' }}
             >
