@@ -490,14 +490,6 @@ export default function App() {
               Designed & Built by Ashwath G Hegde (1MS25CI404) & Maulik Tondwal (1MS24CI070)
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '1.25rem' }}>
-            <button
-              onClick={handleResetFilters}
-              style={{ color: '#94a3b8', fontSize: '0.82rem' }}
-            >
-              Catalogue
-            </button>
-          </div>
         </div>
       </footer>
 
