@@ -1456,7 +1456,7 @@ export default function AuthGate({
                   </div>
                 )}
 
-                {/* 6-Digit OTP Input */}
+                {/* 6-Digit OTP Input (always enabled so users can type a received OTP immediately) */}
                 <div style={{ marginBottom: '1.25rem' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', color: '#c7d2fe', fontWeight: '600', marginBottom: '0.45rem' }}>
                     Enter 6-Digit OTP Received on Email *
@@ -1467,7 +1467,6 @@ export default function AuthGate({
                     placeholder="• • • • • •"
                     value={otpInput}
                     onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
-                    disabled={!otpSent}
                     required
                     style={{
                       width: '100%',
@@ -1479,8 +1478,7 @@ export default function AuthGate({
                       padding: '0.75rem',
                       borderRadius: '8px',
                       borderColor: otpInput.length === 6 ? '#34d399' : '#818cf8',
-                      background: '#090d16',
-                      opacity: otpSent ? 1 : 0.5
+                      background: '#090d16'
                     }}
                   />
                   <div style={{
@@ -1491,7 +1489,7 @@ export default function AuthGate({
                     fontSize: '0.74rem',
                     color: '#64748b'
                   }}>
-                    <span>{otpSent ? 'Enter code from your email' : 'Click "Send OTP" above first'}</span>
+                    <span>{otpSent ? 'Enter code from your email' : 'Click "Send OTP" above, or type your received code'}</span>
                     <span>{otpInput.length} / 6 digits entered</span>
                   </div>
                 </div>
@@ -1499,7 +1497,7 @@ export default function AuthGate({
                 {/* Submit OTP */}
                 <button
                   type="submit"
-                  disabled={loading || !otpSent || otpInput.length !== 6}
+                  disabled={loading || otpInput.length !== 6}
                   className="btn-primary"
                   style={{
                     width: '100%',
@@ -1509,7 +1507,7 @@ export default function AuthGate({
                     fontWeight: '700',
                     borderRadius: '8px',
                     marginBottom: '0.85rem',
-                    opacity: (otpSent && otpInput.length === 6) ? 1 : 0.6
+                    opacity: otpInput.length === 6 ? 1 : 0.6
                   }}
                 >
                   {loading ? (

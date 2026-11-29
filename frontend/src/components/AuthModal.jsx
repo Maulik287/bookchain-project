@@ -1330,7 +1330,6 @@ export default function AuthModal({
                   placeholder="• • • • • •"
                   value={otpInput}
                   onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
-                  disabled={!otpSent}
                   required
                   style={{
                     width: '100%',
@@ -1342,15 +1341,14 @@ export default function AuthModal({
                     padding: '0.65rem',
                     borderRadius: '8px',
                     borderColor: otpInput.length === 6 ? '#34d399' : '#818cf8',
-                    background: '#090d16',
-                    opacity: otpSent ? 1 : 0.5
+                    background: '#090d16'
                   }}
                 />
               </div>
 
               <button
                 type="submit"
-                disabled={loading || !otpSent || otpInput.length !== 6}
+                disabled={loading || otpInput.length !== 6}
                 className="btn-primary"
                 style={{
                   width: '100%',
@@ -1360,7 +1358,7 @@ export default function AuthModal({
                   fontWeight: '700',
                   borderRadius: '8px',
                   marginBottom: '0.75rem',
-                  opacity: (otpSent && otpInput.length === 6) ? 1 : 0.6
+                  opacity: otpInput.length === 6 ? 1 : 0.6
                 }}
               >
                 {loading ? 'Verifying OTP...' : 'Verify OTP & Enter BookChain'}
