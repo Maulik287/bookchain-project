@@ -137,21 +137,30 @@ const sendViaResend = async (toEmail, subject, htmlContent) => {
   };
 };
 
-// Tier 1C: Google Apps Script HTTPS Webhook (Port 443 HTTPS — sends straight from your own Gmail)
+// Tier 1C: Google Apps Script HTTPS Webhook (Port 443 HTTPS — sends straight to ANY @msrit.edu inbox)
 const sendViaGoogleAppsScript = async (toEmail, subject, htmlContent) => {
   const gasUrl = (process.env.GAS_EMAIL_URL || '').trim();
   if (!gasUrl) return null;
 
   const res = await fetch(gasUrl, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     redirect: 'follow',
     body: JSON.stringify({ to: toEmail, subject, html: htmlContent })
   });
 
-  if (!res.ok) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(`Google Apps Script error (${res.status}): ${txt.slice(0, 120)}`);
+  const text = await res.text().catch(() => '');
+  let data = {};
+  try {
+    data = JSON.parse(text);
+  } catch {
+    if (text.includes('accounts.google.com') || text.includes('Sign in')) {
+      throw new Error('Google Apps Script is not public. Redeploy Web App with "Who has access: Anyone".');
+    }
+  }
+
+  if (!res.ok || data.ok === false) {
+    throw new Error(`Google Apps Script error (${res.status}): ${data.error || text.slice(0, 120)}`);
   }
 
   console.log(`[Email Service] 📧 Real email sent via Google Apps Script to ${toEmail}`);
