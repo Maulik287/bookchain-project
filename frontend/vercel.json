@@ -1,11 +1,11 @@
 {
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://bookchain-api.onrender.com/api/:path*"
+      "source": "/api/((?!relay-email).*)",
+      "destination": "https://bookchain-api.onrender.com/api/$1"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]

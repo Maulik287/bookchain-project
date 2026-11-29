@@ -4,7 +4,20 @@ const store = require('../data/storage');
 const { JWT_SECRET } = require('../middleware/authMiddleware');
 const { generateCaptcha, verifyCaptcha } = require('../utils/captcha');
 const { isMsritEmail, generateOtp, verifyOtp, peekOtp } = require('../utils/otp');
-const { sendOtpEmail } = require('../utils/mailer');
+const { sendOtpEmail, getMailStatus } = require('../utils/mailer');
+
+// Extract trusted Vercel origin so Render can relay SMTP through Vercel Serverless (ports 465/587 open on Vercel)
+const getRelayOrigin = (req) => {
+  const origin = (req.headers.origin || '').trim();
+  if (/^https:\/\/[a-z0-9.-]+\.vercel\.app$/i.test(origin)) {
+    return origin;
+  }
+  const fwdHost = (req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  if (/^[a-z0-9.-]+\.vercel\.app$/i.test(fwdHost)) {
+    return `https://${fwdHost}`;
+  }
+  return null;
+};
 
 // In-memory store for pending registrations awaiting email OTP verification
 const pendingRegistrations = new Map();
@@ -146,8 +159,17 @@ const registerStep1 = async (req, res) => {
       expiresAt
     });
 
-    // Send OTP email
-    const mailResult = await sendOtpEmail(email, otp, name.trim());
+    // Send OTP email (uses Brevo/Resend/GAS HTTPS or Vercel Gmail Relay -> Gmail SMTP)
+    const mailResult = await sendOtpEmail(email, otp, name.trim(), {
+      relayOrigin: getRelayOrigin(req)
+    });
+
+    if (!mailResult?.success || (!mailResult?.isRealDelivery && !mailResult?.previewUrl)) {
+      return res.status(503).json({
+        success: false,
+        message: `Email delivery failed: ${mailResult?.error || 'Server could not reach mail service.'} (Add EMAIL_USER & EMAIL_PASS in Vercel Environment Variables, or BREVO_API_KEY in Render.)`
+      });
+    }
 
     return res.json({
       success: true,
@@ -158,8 +180,9 @@ const registerStep1 = async (req, res) => {
       email,
       maskedEmail,
       expiresAt,
-      isRealDelivery: !mailResult?.previewUrl,
-      previewUrl: mailResult?.previewUrl || null
+      provider: mailResult.provider || null,
+      isRealDelivery: Boolean(mailResult.isRealDelivery),
+      previewUrl: mailResult.previewUrl || null
     });
   } catch (err) {
     return res.status(500).json({
@@ -424,8 +447,17 @@ const sendOtp = async (req, res) => {
     // Generate 6-digit OTP keyed by email
     const { otp, expiresAt, maskedEmail } = generateOtp(studentEmail, studentEmail);
 
-    // Dispatch real email with HTML template and OTP
-    const mailResult = await sendOtpEmail(studentEmail, otp, user.name);
+    // Dispatch real email (uses Brevo/Resend/GAS HTTPS or Vercel Gmail Relay -> Gmail SMTP)
+    const mailResult = await sendOtpEmail(studentEmail, otp, user.name, {
+      relayOrigin: getRelayOrigin(req)
+    });
+
+    if (!mailResult?.success || (!mailResult?.isRealDelivery && !mailResult?.previewUrl)) {
+      return res.status(503).json({
+        success: false,
+        message: `Email delivery failed: ${mailResult?.error || 'Server could not reach mail service.'} (Add EMAIL_USER & EMAIL_PASS in Vercel Environment Variables, or BREVO_API_KEY in Render.)`
+      });
+    }
 
     return res.json({
       success: true,
@@ -434,8 +466,9 @@ const sendOtp = async (req, res) => {
       email: studentEmail,
       maskedEmail,
       expiresAt,
-      isRealDelivery: !mailResult?.previewUrl,
-      previewUrl: mailResult?.previewUrl || null
+      provider: mailResult.provider || null,
+      isRealDelivery: Boolean(mailResult.isRealDelivery),
+      previewUrl: mailResult.previewUrl || null
     });
   } catch (err) {
     return res.status(500).json({
@@ -570,6 +603,16 @@ const quickSwitch = (req, res) => {
   });
 };
 
+// @desc Safe non-sensitive diagnostics for checking configured email channels
+// @route GET /api/auth/mail-status
+const mailStatus = (req, res) => {
+  return res.json({
+    success: true,
+    ...getMailStatus(),
+    detectedRelayOrigin: getRelayOrigin(req)
+  });
+};
+
 module.exports = {
   getCaptcha,
   register,
@@ -583,5 +626,6 @@ module.exports = {
   login,
   getMe,
   getDemoUsers,
-  quickSwitch
+  quickSwitch,
+  mailStatus
 };

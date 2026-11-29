@@ -13,10 +13,12 @@ const {
   login,
   getMe,
   getDemoUsers,
-  quickSwitch
+  quickSwitch,
+  mailStatus
 } = require('../controllers/authController');
 const { protect } = require('../middleware/authMiddleware');
 
+router.get('/mail-status', mailStatus);
 router.get('/captcha', getCaptcha);
 router.post('/register', register);
 router.post('/register-step1', registerStep1);

@@ -1,7 +1,13 @@
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 
 let smtpTransporter = null;
 let etherealTransporter = null;
+
+const RELAY_SECRET =
+  process.env.RELAY_SECRET ||
+  process.env.JWT_SECRET ||
+  'book_chain_super_secret_jwt_key_2026';
 
 const buildOtpHtml = (toEmail, otp, studentName) => `
 <!DOCTYPE html>
@@ -47,23 +53,36 @@ const buildOtpHtml = (toEmail, otp, studentName) => `
 </html>
 `;
 
-// Tier 1A: Brevo HTTP API (Port 443 HTTPS — works 100% on Render Free Tier, 300 real emails/day free)
-const sendViaBrevo = async (toEmail, otp, studentName, htmlContent) => {
-  const apiKey = process.env.BREVO_API_KEY;
+// Non-sensitive diagnostics (booleans only)
+const getMailStatus = () => ({
+  brevoConfigured: Boolean((process.env.BREVO_API_KEY || '').trim()),
+  resendConfigured: Boolean((process.env.RESEND_API_KEY || '').trim()),
+  gasConfigured: Boolean((process.env.GAS_EMAIL_URL || '').trim()),
+  relayUrlConfigured: Boolean((process.env.EMAIL_RELAY_URL || '').trim()),
+  smtpConfigured: Boolean(
+    (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim() &&
+    (process.env.SMTP_PASS || process.env.EMAIL_PASS || process.env.EMAIL_PASSWORD || '').trim()
+  ),
+  isRenderEnv: Boolean(process.env.RENDER || process.env.RENDER_EXTERNAL_URL)
+});
+
+// Tier 1A: Brevo HTTPS API (Port 443 HTTPS — works 100% on Render Free Tier, 300 real emails/day free)
+const sendViaBrevo = async (toEmail, subject, studentName, htmlContent) => {
+  const apiKey = (process.env.BREVO_API_KEY || '').trim();
   if (!apiKey) return null;
 
-  const senderEmail = process.env.SENDER_EMAIL || process.env.EMAIL_USER || 'noreply@bookchain.app';
+  const senderEmail = (process.env.SENDER_EMAIL || process.env.EMAIL_USER || 'noreply@bookchain.app').trim();
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
       'accept': 'application/json',
-      'api-key': apiKey.trim(),
+      'api-key': apiKey,
       'content-type': 'application/json'
     },
     body: JSON.stringify({
-      sender: { name: 'BookChain MSRIT', email: senderEmail.trim() },
+      sender: { name: 'BookChain MSRIT', email: senderEmail },
       to: [{ email: toEmail, name: studentName }],
-      subject: `Your BookChain MSRIT Verification Code: ${otp}`,
+      subject,
       htmlContent
     })
   });
@@ -83,22 +102,22 @@ const sendViaBrevo = async (toEmail, otp, studentName, htmlContent) => {
   };
 };
 
-// Tier 1B: Resend HTTP API (Port 443 HTTPS — works 100% on Render Free Tier)
-const sendViaResend = async (toEmail, otp, htmlContent) => {
-  const apiKey = process.env.RESEND_API_KEY;
+// Tier 1B: Resend HTTPS API (Port 443 HTTPS — works 100% on Render Free Tier)
+const sendViaResend = async (toEmail, subject, htmlContent) => {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
   if (!apiKey) return null;
 
-  const fromAddress = process.env.SENDER_EMAIL || 'BookChain MSRIT <onboarding@resend.dev>';
+  const fromAddress = (process.env.SENDER_EMAIL || 'BookChain MSRIT <onboarding@resend.dev>').trim();
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${apiKey.trim()}`,
+      'Authorization': `Bearer ${apiKey}`,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
       from: fromAddress,
       to: [toEmail],
-      subject: `Your BookChain MSRIT Verification Code: ${otp}`,
+      subject,
       html: htmlContent
     })
   });
@@ -118,14 +137,79 @@ const sendViaResend = async (toEmail, otp, htmlContent) => {
   };
 };
 
-// Tier 2: SMTP / Gmail App Password (works locally & on hosts with open SMTP ports)
+// Tier 1C: Google Apps Script HTTPS Webhook (Port 443 HTTPS — sends straight from your own Gmail)
+const sendViaGoogleAppsScript = async (toEmail, subject, htmlContent) => {
+  const gasUrl = (process.env.GAS_EMAIL_URL || '').trim();
+  if (!gasUrl) return null;
+
+  const res = await fetch(gasUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    redirect: 'follow',
+    body: JSON.stringify({ to: toEmail, subject, html: htmlContent })
+  });
+
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Google Apps Script error (${res.status}): ${txt.slice(0, 120)}`);
+  }
+
+  console.log(`[Email Service] 📧 Real email sent via Google Apps Script to ${toEmail}`);
+  return {
+    success: true,
+    provider: 'google-apps-script',
+    messageId: null,
+    previewUrl: null,
+    isRealDelivery: true
+  };
+};
+
+// Tier 1D: Vercel Serverless Gmail SMTP Relay (Render -> HTTPS Port 443 -> Vercel -> Gmail Port 465)
+const sendViaVercelRelay = async (toEmail, subject, htmlContent, relayOrigin = null) => {
+  let relayUrl = (process.env.EMAIL_RELAY_URL || '').trim();
+  if (!relayUrl && relayOrigin && /^https:\/\/[a-z0-9.-]+\.vercel\.app$/i.test(relayOrigin)) {
+    relayUrl = `${relayOrigin}/api/relay-email`;
+  }
+  if (!relayUrl) return null;
+
+  const timestamp = Date.now();
+  const signature = crypto
+    .createHmac('sha256', RELAY_SECRET)
+    .update(`${toEmail}|${subject}|${timestamp}`)
+    .digest('hex');
+
+  const res = await fetch(relayUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-relay-signature': signature
+    },
+    body: JSON.stringify({ to: toEmail, subject, html: htmlContent, timestamp })
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.success) {
+    throw new Error(data.message || `Vercel relay error (${res.status})`);
+  }
+
+  console.log(`[Email Service] 📧 Real email sent via Vercel Gmail SMTP Relay (${relayUrl}) to ${toEmail}`);
+  return {
+    success: true,
+    provider: 'vercel-gmail-smtp',
+    messageId: data.messageId || null,
+    previewUrl: null,
+    isRealDelivery: true
+  };
+};
+
+// Tier 2: Direct SMTP / Gmail App Password (works locally & on hosts with open SMTP ports)
 const getSmtpTransporter = () => {
   if (smtpTransporter) return smtpTransporter;
 
   const host = process.env.SMTP_HOST || process.env.EMAIL_HOST;
   const user = (process.env.SMTP_USER || process.env.EMAIL_USER || '').trim();
   const pass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || process.env.EMAIL_PASSWORD || '').replace(/\s+/g, '');
-  const port = Number(process.env.SMTP_PORT || process.env.EMAIL_PORT || 587);
+  const port = Number(process.env.SMTP_PORT || process.env.EMAIL_PORT || 465);
 
   if (!user || !pass) return null;
 
@@ -134,9 +218,9 @@ const getSmtpTransporter = () => {
       host: 'smtp.gmail.com',
       port: 465,
       secure: true,
-      connectionTimeout: 6000,
-      greetingTimeout: 6000,
-      socketTimeout: 8000,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 7000,
       auth: { user, pass }
     });
   } else {
@@ -144,9 +228,9 @@ const getSmtpTransporter = () => {
       host,
       port,
       secure: port === 465,
-      connectionTimeout: 6000,
-      greetingTimeout: 6000,
-      socketTimeout: 8000,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 7000,
       auth: { user, pass }
     });
   }
@@ -155,7 +239,7 @@ const getSmtpTransporter = () => {
   return smtpTransporter;
 };
 
-// Tier 3: Ethereal Dev Inbox fallback (gives clickable preview URL without leaking OTP on BookChain UI)
+// Tier 3: Ethereal Dev Inbox fallback (for localhost testing without credentials)
 const getEtherealTransporter = async () => {
   if (etherealTransporter) return etherealTransporter;
   const testAccount = await nodemailer.createTestAccount();
@@ -163,7 +247,7 @@ const getEtherealTransporter = async () => {
     host: testAccount.smtp.host,
     port: testAccount.smtp.port,
     secure: testAccount.smtp.secure,
-    connectionTimeout: 6000,
+    connectionTimeout: 5000,
     auth: {
       user: testAccount.user,
       pass: testAccount.pass
@@ -175,39 +259,65 @@ const getEtherealTransporter = async () => {
 
 /**
  * Sends a 6-digit verification OTP to the student's email.
- * Priority: Brevo HTTPS API -> Resend HTTPS API -> Gmail/SMTP -> Ethereal Dev Inbox
+ * Priority: Brevo HTTPS -> Resend HTTPS -> Google Apps Script HTTPS -> Vercel Gmail Relay -> Direct SMTP -> Ethereal
  */
-const sendOtpEmail = async (toEmail, otp, studentName = 'Student') => {
+const sendOtpEmail = async (toEmail, otp, studentName = 'Student', options = {}) => {
+  const subject = `Your BookChain MSRIT Verification Code: ${otp}`;
   const htmlContent = buildOtpHtml(toEmail, otp, studentName);
+  const errors = [];
 
-  // 1. Try Brevo HTTPS API (Best for Render Free Tier)
+  // 1. Brevo HTTPS API
   if (process.env.BREVO_API_KEY) {
     try {
-      const result = await sendViaBrevo(toEmail, otp, studentName, htmlContent);
+      const result = await sendViaBrevo(toEmail, subject, studentName, htmlContent);
       if (result) return result;
     } catch (err) {
+      errors.push(`Brevo: ${err.message}`);
       console.error('[Email Service] Brevo failed:', err.message);
     }
   }
 
-  // 2. Try Resend HTTPS API
+  // 2. Resend HTTPS API
   if (process.env.RESEND_API_KEY) {
     try {
-      const result = await sendViaResend(toEmail, otp, htmlContent);
+      const result = await sendViaResend(toEmail, subject, htmlContent);
       if (result) return result;
     } catch (err) {
+      errors.push(`Resend: ${err.message}`);
       console.error('[Email Service] Resend failed:', err.message);
     }
   }
 
-  // 3. Try Gmail / SMTP
+  // 3. Google Apps Script HTTPS Webhook
+  if (process.env.GAS_EMAIL_URL) {
+    try {
+      const result = await sendViaGoogleAppsScript(toEmail, subject, htmlContent);
+      if (result) return result;
+    } catch (err) {
+      errors.push(`GAS: ${err.message}`);
+      console.error('[Email Service] Google Apps Script failed:', err.message);
+    }
+  }
+
+  // 4. Vercel Serverless Gmail SMTP Relay (bypasses Render's blocked SMTP ports 465/587)
+  if (process.env.EMAIL_RELAY_URL || options.relayOrigin) {
+    try {
+      const result = await sendViaVercelRelay(toEmail, subject, htmlContent, options.relayOrigin);
+      if (result) return result;
+    } catch (err) {
+      errors.push(`VercelRelay: ${err.message}`);
+      console.error('[Email Service] Vercel Relay failed:', err.message);
+    }
+  }
+
+  // 5. Direct Gmail / SMTP (works on localhost or paid Render)
   const smtp = getSmtpTransporter();
   if (smtp) {
     try {
       const info = await smtp.sendMail({
         from: `"BookChain MSRIT" <${process.env.EMAIL_USER || process.env.SMTP_USER}>`,
         to: toEmail,
-        subject: `Your BookChain MSRIT Verification Code: ${otp}`,
+        subject,
         html: htmlContent
       });
       console.log(`[Email Service] 📧 Real email sent via SMTP to ${toEmail}`);
@@ -219,36 +329,48 @@ const sendOtpEmail = async (toEmail, otp, studentName = 'Student') => {
         isRealDelivery: true
       };
     } catch (err) {
-      console.error(`[Email Service] SMTP failed (Note: Render Free Tier blocks ports 465/587 — set BREVO_API_KEY for HTTPS delivery):`, err.message);
+      errors.push(`SMTP: ${err.message}`);
+      console.error(`[Email Service] SMTP failed:`, err.message);
     }
   }
 
-  // 4. Fallback to Ethereal Dev Inbox so user still gets a clickable email preview link
-  try {
-    const devMailer = await getEtherealTransporter();
-    const info = await devMailer.sendMail({
-      from: '"BookChain MSRIT" <auth@msrit.edu>',
-      to: toEmail,
-      subject: `Your BookChain MSRIT Verification Code: ${otp}`,
-      html: htmlContent
-    });
-    const previewUrl = nodemailer.getTestMessageUrl(info);
-    console.log(`[Email Service] 🔗 Ethereal dev email ready: ${previewUrl}`);
-    return {
-      success: true,
-      provider: 'ethereal',
-      messageId: info.messageId,
-      previewUrl: previewUrl || null,
-      isRealDelivery: false
-    };
-  } catch (err) {
-    console.warn('[Email Service] Fallback mailer error:', err.message);
+  // 6. Ethereal Dev Inbox fallback (localhost only — Render blocks port 587)
+  if (!process.env.RENDER) {
+    try {
+      const devMailer = await getEtherealTransporter();
+      const info = await devMailer.sendMail({
+        from: '"BookChain MSRIT" <auth@msrit.edu>',
+        to: toEmail,
+        subject,
+        html: htmlContent
+      });
+      const previewUrl = nodemailer.getTestMessageUrl(info);
+      console.log(`[Email Service] 🔗 Ethereal dev email ready: ${previewUrl}`);
+      return {
+        success: true,
+        provider: 'ethereal',
+        messageId: info.messageId,
+        previewUrl: previewUrl || null,
+        isRealDelivery: false
+      };
+    } catch (err) {
+      errors.push(`Ethereal: ${err.message}`);
+      console.warn('[Email Service] Ethereal fallback error:', err.message);
+    }
   }
 
-  console.log(`[Email Service] (Simulated Delivery) Sent OTP to ${toEmail}: [${otp}]`);
-  return { success: true, simulated: true, previewUrl: null, isRealDelivery: false };
+  console.error(`[Email Service] ❌ All email delivery methods failed for ${toEmail}:`, errors.join(' | '));
+  return {
+    success: false,
+    simulated: false,
+    provider: null,
+    previewUrl: null,
+    isRealDelivery: false,
+    error: errors.join(' | ') || 'No live email sender configured.'
+  };
 };
 
 module.exports = {
-  sendOtpEmail
+  sendOtpEmail,
+  getMailStatus
 };
