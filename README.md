@@ -1,4 +1,4 @@
-# BookChain — Second-Hand Book Exchange Chain with Ownership History Tracking
+# BookChain — Peer-to-Peer Academic Book Exchange Chain with Ownership History Tracking
 
 > **Course**: 24CIE554 – Full Stack Development  
 > **Student Authors**:  

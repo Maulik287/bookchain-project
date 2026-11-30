@@ -49,7 +49,7 @@ export default function Hero({
           marginBottom: '1rem',
           letterSpacing: '-0.03em'
         }}>
-          Second-Hand Book Exchange with <br />
+          Academic Book Exchange with <br />
           <span style={{
             background: 'linear-gradient(135deg, #818cf8 0%, #c084fc 50%, #f472b6 100%)',
             WebkitBackgroundClip: 'text',

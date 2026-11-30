@@ -40,7 +40,7 @@ app.use('/api/admin', adminRoutes);
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'online',
-    project: 'Second-Hand Book Exchange Chain with Ownership History Tracking',
+    project: 'Peer-to-Peer Academic Book Exchange Chain with Ownership History Tracking',
     course: '24CIE554 - Full Stack Development',
     students: [
       { name: 'Ashwath G Hegde', usn: '1MS25CI404' },

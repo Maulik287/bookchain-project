@@ -1,7 +1,7 @@
 {
   "name": "book-exchange-chain",
   "version": "1.0.0",
-  "description": "Second-Hand Book Exchange Chain with Ownership History Tracking (Course 24CIE554)",
+  "description": "Peer-to-Peer Academic Book Exchange Chain with Ownership History Tracking (Course 24CIE554)",
   "scripts": {
     "setup": "npm install && npm install --prefix backend && npm install --prefix frontend",
     "dev": "concurrently \"npm run server\" \"npm run client\"",
